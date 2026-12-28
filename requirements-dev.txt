@@ -1,0 +1,6 @@
+# PDF regression, demo generation and rendering
+PyMuPDF==1.26.6
+Pillow==13.0.0
+reportlab==4.4.10
+# Optional native-browser regression
+playwright==1.62.0

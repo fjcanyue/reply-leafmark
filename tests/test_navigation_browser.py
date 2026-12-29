@@ -74,13 +74,57 @@ with sync_playwright() as playwright:
     expect(markers.nth(3)).to_have_attribute('aria-current', 'location')
     expect(markers).to_have_count(5)
 
-    page.evaluate("() => { history.pushState({}, '', '/c/other-fixture'); document.body.append(' '); }")
-    expect(markers).to_have_count(0)
-    page.evaluate('mount([8])')
+    page.evaluate("() => { history.replaceState({}, '', '?model=fixture'); }")
+    expect(markers).to_have_count(5)
+    markers.nth(3).hover()
+    expect(answer).to_have_text('Answer 4')
+    assert page.evaluate("""() => {
+        history.pushState({}, '', '/c/other-fixture');
+        return document.querySelectorAll('.cgp-nav-marker').length;
+    }""") == 0
+    expect(answer).to_be_hidden()
+
+    # The old conversation can stay mounted while the new replies appear.
+    page.evaluate("""() => {
+        const cached = [...turns.children];
+        mount([8]);
+        turns.prepend(...cached);
+    }""")
     expect(markers).to_have_count(1)
     markers.first.hover()
     expect(question).to_have_text('Question 8')
     expect(answer).to_have_text('Answer 8')
+
+    page.go_back()
+    expect(markers).to_have_count(3)
+    markers.nth(1).hover()
+    expect(answer).to_have_text('Answer 4')
+
+    page.go_forward()
+    expect(markers).to_have_count(1)
+    markers.first.hover()
+    expect(answer).to_have_text('Answer 8')
+
+    page.evaluate("() => { history.replaceState({}, '', '/c/replacement-fixture'); }")
+    expect(markers).to_have_count(0)
+    page.evaluate('mount([9])')
+    expect(markers).to_have_count(1)
+    markers.first.hover()
+    expect(answer).to_have_text('Answer 9')
+
+    # A later render can update only the text nodes of an existing turn.
+    page.evaluate("""() => {
+        history.replaceState({}, '', '/c/reused-fixture');
+        setTimeout(() => {
+            turns.querySelector('[data-chatgpt-search-unit-key$=":user"]').firstChild.nodeValue = 'Reused question';
+            turns.querySelector('.markdown').firstChild.nodeValue = 'Reused answer';
+        }, 500);
+    }""")
+    expect(markers).to_have_count(0)
+    expect(markers).to_have_count(1)
+    markers.first.hover()
+    expect(question).to_have_text('Reused question')
+    expect(answer).to_have_text('Reused answer')
     assert not errors, errors
     browser.close()
-    print('PASS: last three replies, prepended history, retained previews, remount jump, conversation reset')
+    print('PASS: retained history, remount jump, push/replace navigation, back and forward, reused turn text')

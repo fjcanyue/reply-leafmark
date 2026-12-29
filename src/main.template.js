@@ -1207,14 +1207,18 @@
     document.addEventListener('pointermove',move,true);document.addEventListener('click',click,true);document.addEventListener('keydown',key,true);window.addEventListener('scroll',draw,true);window.addEventListener('resize',draw);
   }
   /* CGP_NAVIGATION_MODULE */
-  let navConversationPath='';
+  let navConversationPath = location.pathname, navConversationSearch = location.search;
+  function updateConversationRoute() {
+    const {pathname, search} = location;
+    if (pathname === navConversationPath && search === navConversationSearch) return false;
+    if (pathname !== navConversationPath) resetNavHistory(navConversationPath);
+    navConversationPath = pathname;
+    navConversationSearch = search;
+    cancelNavigation();
+    return true;
+  }
   function scan() {
-    const path=location.pathname+location.search;
-    if(path!==navConversationPath){
-      if(location.pathname!==navConversationPath.split('?')[0])resetNavHistory();
-      navConversationPath=path;
-      cancelNavigation();
-    }
+    updateConversationRoute();
     if (!document.body || active || printing || picking) return;
     const candidates=replyCandidates();
     for(const source of renderedReplies(candidates)){
@@ -1866,6 +1870,9 @@
 
   function init() {
     scan();
+    const onRouteChange = () => { if (updateConversationRoute()) queueScan(); };
+    if (window.navigation) window.navigation.addEventListener('currententrychange', onRouteChange);
+    else window.addEventListener('popstate', onRouteChange);
     window.addEventListener('scroll',scheduleNavigation,{capture:true,passive:true});
     window.addEventListener('resize',scheduleNavigation,{passive:true});
     for(const event of ['wheel','touchstart','keydown','pointerdown'])document.addEventListener(event,e=>{
@@ -1877,9 +1884,12 @@
     },{capture:true,passive:true});
     const observer = new MutationObserver(records => {
       if (active || printing) return;
-      if (records.some(r => !(r.target instanceof Element && (r.target.closest('.'+ACTIONS) || r.target.closest('[data-cgp-ui]') || r.target.closest('#'+ROOT))))) queueScan();
+      if (records.some(({target}) => {
+        const node = target instanceof Element ? target : target.parentElement;
+        return !node?.closest(`.${ACTIONS},[data-cgp-ui],#${ROOT}`);
+      })) queueScan();
     });
-    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-message-author-role','data-message-role','data-message-id','data-turn-key','data-turn-id','data-testid','data-turn','data-chatgpt-search-unit-key','data-message-complete','hidden','aria-hidden']});
+    observer.observe(document.body,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['data-message-author-role','data-message-role','data-message-id','data-turn-key','data-turn-id','data-testid','data-turn','data-chatgpt-search-unit-key','data-message-complete','hidden','aria-hidden']});
     document.addEventListener('keydown',event=>{if(event.key==='Escape' && active && !document.querySelector('.cgp-settings-backdrop')){event.preventDefault();closePreview();}});
     if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand(L.settings,()=>openSettings());
   }

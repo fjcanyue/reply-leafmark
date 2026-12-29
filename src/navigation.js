@@ -2,32 +2,39 @@
   // turns, so the rail remembers previously observed replies in this route.
   let navBar=null,navFrame=0,navHighlightTimer=0,navHighlight=null,navSelected=null,navJob=null,navNoticeTimer=0;
   let navList, navPreview, navStatus, navCurrent, navPreviewEntry;
-  let navEntries = new Map(), navDirection = 1, navWindow;
+  let navEntries = new Map(), navDirection = 1, navWindow, navHasTurns = false;
   const outgoingNavNodes = new WeakMap();
   const NAV_TURN='[data-turn-key],[data-turn-id],[data-testid^="conversation-turn"],article[data-turn],section[data-turn]';
   const NAV_USER_TURN = 'article[data-turn="user"],section[data-turn="user"],[data-testid^="conversation-turn"][data-turn="user"]';
   function replyIdentity(n){
     const turn=n.closest(NAV_TURN);
-    const turnId=turn?.getAttribute('data-turn-key')||turn?.getAttribute('data-turn-id'),message=n.getAttribute('data-message-id')||n.closest('[data-message-id]')?.getAttribute('data-message-id')||n.querySelector('[data-message-id]')?.getAttribute('data-message-id')||n.getAttribute('data-chatgpt-search-unit-key');
+    const turnId=turn?.getAttribute('data-turn-key')||turn?.getAttribute('data-turn-id');
+    const message=n.getAttribute('data-message-id')||n.closest('[data-message-id]')?.getAttribute('data-message-id')||n.querySelector('[data-message-id]')?.getAttribute('data-message-id');
+    const messageKey=message||n.getAttribute('data-chatgpt-search-unit-key');
     const testid=n.closest('[data-testid^="conversation-turn"]')?.getAttribute('data-testid')||turn?.getAttribute('data-testid'), ordinal=/^conversation-turn-(\d+)$/.exec(testid||'');
     // Turn key survives message re-render or regenerated answer. The ordinal
     // is only a relative ordering hint, never a conversation total.
-    return {key:turnId?'turn:'+turnId:testid?.startsWith('conversation-turn-')?'test:'+testid:message?'message:'+message:n,ordinal:ordinal?Number(ordinal[1]):null,turn:turn||n};
+    return {key:turnId?'turn:'+turnId:testid?.startsWith('conversation-turn-')?'test:'+testid:messageKey?'message:'+messageKey:n,ordinal:ordinal?Number(ordinal[1]):null,turn:turn||n,message};
   }
-  function recordsFrom(nodes){
+  function recordsFrom(nodes, include){
     const out=[],seen=new Map();
     for(const n of nodes){
-      const id=replyIdentity(n),prior=seen.get(id.key);
+      const record = {node:n, ...replyIdentity(n)};
+      if (include && !include(record)) continue;
+      const prior = seen.get(record.key);
       if(prior){
-        if(prior.node.contains(n)){prior.node=n;}
+        if (prior.node.contains(n)) {
+          prior.node = n;
+          prior.message = record.message;
+        }
         continue;
       }
-      const r={node:n,...id};seen.set(id.key,r);out.push(r);
+      seen.set(record.key,record);out.push(record);
     }
     return out;
   }
   function renderedReplies(candidates=replyCandidates()){return recordsFrom(candidates.filter(hasReply)).map(r=>r.node);}
-  function navRecords(){return recordsFrom(renderedReplies());}
+  function navRecords(){return recordsFrom(replyCandidates().filter(hasReply), isCurrentNavRecord);}
   function navigationIndex(replies, threshold) {
     let index=-1;
     for(let i=0;i<replies.length;i++){if(replies[i].getBoundingClientRect().top<=threshold)index=i;else break;}
@@ -303,31 +310,39 @@
     return entry;
   }
 
-  function resetNavHistory() {
+  function resetNavHistory(pathname) {
     closeNavPreview();
     for (const {record, answer} of navEntries.values()) {
-      if (record.node) outgoingNavNodes.set(record.node, {key:record.key, answer:answer || ''});
+      if (record.node) outgoingNavNodes.set(record.node, {pathname, key:record.key, message:record.message, answer:answer || ''});
     }
     navEntries.clear();
     navList?.replaceChildren();
+    if (navBar) navBar.hidden = true;
     navCurrent = undefined;
     navDirection = 1;
     navWindow = undefined;
+    navHasTurns = false;
+  }
+
+  function isCurrentNavRecord({node, key, message}) {
+    // A cached reply may stay mounted during a switch or be reused on browser Back.
+    const outgoing = outgoingNavNodes.get(node);
+    if (!outgoing || outgoing.pathname === location.pathname) return true;
+    if (outgoing.key === key && outgoing.message === message && (message || outgoing.answer === navExcerpt(node, 260))) return false;
+    outgoingNavNodes.delete(node);
+    return true;
   }
 
   function syncNavMarkers(candidates) {
     // A turn can have text in the DOM while its offscreen layout is skipped.
     // Keep explicit assistant shells as anchors while their message remounts.
-    const seen = recordsFrom(candidates.filter(node =>
+    const visible = candidates.filter(node =>
       !node.closest('[hidden],[aria-hidden="true"]') && getComputedStyle(node).visibility !== 'hidden'
-    )).filter(({node, key}) => {
-      // During route transitions the previous conversation can still be mounted.
-      const outgoing = outgoingNavNodes.get(node);
-      if (outgoing?.key === key && outgoing.answer === navExcerpt(node, 260)) return false;
-      if (outgoing) outgoingNavNodes.delete(node);
-      return hasReplyContent(node, child => child.textContent) ||
-        (typeof key === 'string' && node.matches(TURN) && node.getClientRects().length);
-    });
+    );
+    const current = recordsFrom(visible, isCurrentNavRecord);
+    const seen = current.filter(({node, key}) => hasReplyContent(node, child => child.textContent) ||
+      (typeof key === 'string' && node.matches(TURN) && node.getClientRects().length));
+    navHasTurns = (!visible.length || current.length > 0) && !!document.querySelector(NAV_TURN);
 
     const messages = Array.from(document.querySelectorAll([ASSISTANT, TURN, USER, NAV_USER_TURN].join(',')));
     const index = new Map(messages.map((message, position) => [message, position]));
@@ -468,7 +483,7 @@
     }
     if (!navBar) createNavigation();
     if (replies) syncNavMarkers(replies);
-    navBar.hidden = !navEntries.size && !navJob && !document.querySelector(NAV_TURN);
+    navBar.hidden = !navEntries.size && !navJob && !navHasTurns;
     if (navBar.hidden) return;
     for (const arrow of navBar.querySelectorAll('[data-cgp-nav]')) arrow.setAttribute('aria-busy', String(!!navJob));
     updateNavCurrent();

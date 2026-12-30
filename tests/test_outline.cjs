@@ -24,6 +24,11 @@ assert.deepEqual(result.rows.map(r=>r.target?.page??null),[0,0,0,1,1,2,2,3,null]
 assert.equal(result.rows[6].target.method,'text');
 assert(result.rows[1].target.top<result.rows[0].target.top);
 assert.equal(api.headingHierarchy([{rank:2,title:'A'},{rank:4,title:'B'},{rank:6,title:'C'},{rank:3,title:'D'}],2).map(h=>h.title).join(','),'A,B,D');
+// Baseline for tests/verify_pdf_fixture.py: it compares outline-output.pdf
+// against outline-with-dest.pdf (same content before bookmarks are added).
+// Nothing else in the chain generates that file, so save the pdf-lib
+// roundtrip bytes here — exactly the input writeOutlinePDF receives.
+fs.writeFileSync(path.join(__dirname,'output','outline-with-dest.pdf'),pdf);
 const out=await api.writeOutlinePDF(pdf,result.rows,true);
 fs.writeFileSync(path.join(__dirname,'output','outline-output.pdf'),out);
 const readback=api.cgpPdfJs().getDocument({data:out.slice(),isEvalSupported:false,useWasm:false,useWorkerFetch:false,verbosity:0});const readbackPDF=await readback.promise;const bookmarks=await readbackPDF.getOutline();assert.equal(bookmarks.length,3);assert.equal(bookmarks[0].items[0].items[0].title,'第一段很长的标题 第二段续行');assert.equal(bookmarks[0].items[0].dest[3],683);await readback.destroy();assert.equal(externalRequests,0);
